@@ -90,6 +90,21 @@ go run ./serve/main
 go run ./client/main
 ```
 
+## 测试
+
+```bash
+go test ./...                 # 全部
+go test ./common/utils -v     # 协议编解码
+go test ./serve/process -v    # 登录限流
+```
+
+测试不依赖 Redis 和真实网络，连接用 `net.Pipe` 在内存里模拟。当前覆盖：
+
+- `common/utils`：`BuildPkg` 往返、`ReadPkg` 正常/半包/0 包/超长包、`WritePkg` 正常/空包/超长包、`IPFromAddr`；
+- `serve/process`：登录限流 5 次失败拒绝、窗口过期恢复、成功清零、不同 IP 隔离。
+
+`UserDao` 的测试需要 Redis，暂未加入。
+
 ## 协议
 
 每条消息 = **4 字节大端长度 + JSON 消息体**。
