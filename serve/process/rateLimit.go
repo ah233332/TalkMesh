@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-const (
+var (
 	rateWindow     = time.Minute //窗口长度
 	rateMaxFails   = 5           //最大失败数
 	rateCleanEvery = time.Minute //清理时间
