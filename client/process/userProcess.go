@@ -178,6 +178,8 @@ func (up *UserProcess) Register(userId int, userPwd string, userName string) (er
 		fmt.Println("用户ID已被占用")
 	case 401:
 		fmt.Println("申请注册的信息非法")
+	case 429:
+		fmt.Println("注册过于频繁")
 	case 505:
 		fmt.Println("未知错误")
 	default:
