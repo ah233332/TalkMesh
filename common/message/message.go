@@ -43,6 +43,8 @@ type LoginResMes struct {
 // 注册信息
 type RegisterMes struct {
 	User User `json:"user"`
+
+	ClientIP string `json:"clientIp"`
 }
 
 // 注册返回信息
@@ -50,6 +52,7 @@ type RegisterResMes struct {
 	Code  int    `json:"code"`
 	Error string `json:"error"`
 	//400表示用户已存在 401代表申请注册的信息不合规
+	//429表示注册过于频繁
 	//200表示注册成功  505表示未知错误
 }
 
