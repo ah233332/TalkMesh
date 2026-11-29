@@ -96,14 +96,18 @@ go run ./client/main
 go test ./...                 # 全部
 go test ./common/utils -v     # 协议编解码
 go test ./serve/process -v    # 登录/注册限流
+go test ./serve/model -v      # UserDao（需要本机 Redis）
 ```
 
-测试不依赖 Redis 和真实网络，连接用 `net.Pipe` 在内存里模拟。当前覆盖：
+`common/utils` 与 `serve/process` 不依赖 Redis 和真实网络，连接用 `net.Pipe` 在内存里模拟；`serve/model` 需要本机 Redis。
+
+当前覆盖：
 
 - `common/utils`：`BuildPkg` 往返、`ReadPkg` 正常/半包/0 包/超长包、`WritePkg` 正常/空包/超长包、`IPFromAddr`；
-- `serve/process`：登录限流 5 次失败拒绝、窗口过期恢复、成功清零、不同 IP 隔离；注册限流 5 次后拒绝、50 个并发只放行 5 个。
+- `serve/process`：登录限流 5 次失败拒绝、窗口过期恢复、成功清零、不同 IP 隔离；注册限流 5 次后拒绝、50 个并发只放行 5 个；
+- `serve/model`：`GetUserById` 命中/未命中；`Login` 密码正确、密码错误、用户不存在；`Register` 正常注册且能登录、重复注册不覆盖原密码、50 个并发注册同一 id 只成功一个。
 
-`UserDao` 的测试需要 Redis，暂未加入。
+`UserDao` 测试连的是 **Redis 15 号库**（生产数据在 0 号库），每个测试开头 `FLUSHDB`，不会碰到真实用户。本机没启动 Redis 时这组测试会自动 `SKIP`，`go test ./...` 仍然是绿的。
 
 ## 协议
 
