@@ -61,12 +61,12 @@ func (up *UserProcess) ServerProcessLogin(mes *message.Message) (err error) {
 				loginResMesData.Code = 403 //密码错误
 				loginResMesData.Error = err.Error()
 				//记录同一ip登录失败次数
-				recordFail(ip)
+				recordAttempt(ip)
 			case model.ERROR_USER_NOTEXISTS:
 				loginResMesData.Code = 500 //用户不存在
 				loginResMesData.Error = err.Error()
 				//记录同一ip登录失败次数
-				recordFail(ip)
+				recordAttempt(ip)
 			default:
 				loginResMesData.Code = 505 //未知错误
 				loginResMesData.Error = "未定义的错误"
@@ -151,40 +151,72 @@ func (up *UserProcess) ServerProcessRegister(mes *message.Message) (err error) {
 		return
 	}
 
+	//根据ip取出key
+	ip := registerMes.ClientIP
+	if ip == "" && up.Conn != nil {
+		ip = utils.IPFromAddr(up.Conn.RemoteAddr().String())
+	}
+	key := getRegisterKey(ip)
+
 	//2.设置好ResMes信息
-	var registerResMesData message.RegisterResMes
+	var registerResMes message.RegisterResMes
+	if !tryRegister(key) {
+		//不允许连续注册
+		registerResMes.Code = 429
+		registerResMes.Error = "注册过于频繁"
 
-	//3.进行函数操作
-	if registerMes.User.UserId <= 0 || registerMes.User.UserPwd == "" || registerMes.User.UserPwd == "0" || registerMes.User.UserName == "" ||
-		len(registerMes.User.UserPwd) < 6 || len(registerMes.User.UserPwd) > 30 {
-		registerResMesData.Code = 401
-		registerResMesData.Error = "用户ID必须为正数，密码和用户名不能为空"
-		// 这里不要 return，下面还要把 401 发回客户端
-	} else {
-		//将密码进行哈希处理
-		hashpwd, err := bcrypt.GenerateFromPassword([]byte(registerMes.User.UserPwd), bcrypt.DefaultCost)
+		err = sendRegisterResMes(up.Conn, registerResMes)
 		if err != nil {
-			fmt.Println("密码哈希处理错误:", err)
-		} else {
-			err = model.MyUserDao.Register(&registerMes.User, hashpwd)
+			fmt.Println("sendRegisterResMes err=", err)
+			return err
 		}
+	} else {
+		if registerMes.User.UserId <= 0 || registerMes.User.UserPwd == "" || registerMes.User.UserPwd == "0" || registerMes.User.UserName == "" ||
+			len(registerMes.User.UserPwd) < 6 || len(registerMes.User.UserPwd) > 30 {
+			registerResMes.Code = 401
+			registerResMes.Error = "用户ID必须为正数，密码和用户名不能为空"
 
-		switch err {
-		case nil:
-			registerResMesData.Code = 200 //表示注册成功
-			fmt.Println("注册成功！！！")
-			fmt.Printf("您的id=%d,Name=%s\n", registerMes.User.UserId, registerMes.User.UserName)
-		case model.ERROR_USER_EXISTS:
-			registerResMesData.Code = 400 //表示注册ID被占用
-			registerResMesData.Error = err.Error()
-		default:
-			registerResMesData.Code = 505 //表示其他错误情况
-			registerResMesData.Error = "未定义的错误"
+			err = sendRegisterResMes(up.Conn, registerResMes)
+			if err != nil {
+				fmt.Println("sendRegisterResMes err=", err)
+				return
+			}
+		} else {
+			//将密码进行哈希处理
+			hashpwd, err := bcrypt.GenerateFromPassword([]byte(registerMes.User.UserPwd), bcrypt.DefaultCost)
+			if err != nil {
+				fmt.Println("密码哈希处理错误:", err)
+				registerResMes.Code = 505
+				registerResMes.Error = err.Error()
+			} else {
+				err = model.MyUserDao.Register(&registerMes.User, hashpwd)
+				switch err {
+				case nil:
+					registerResMes.Code = 200 //表示注册成功
+					fmt.Println("注册成功！！！")
+					fmt.Printf("您的id=%d,Name=%s\n", registerMes.User.UserId, registerMes.User.UserName)
+				case model.ERROR_USER_EXISTS:
+					registerResMes.Code = 400 //表示注册ID被占用
+					registerResMes.Error = err.Error()
+				default:
+					registerResMes.Code = 505 //表示其他错误情况
+					registerResMes.Error = "未定义的错误"
+				}
+			}
+
+			err = sendRegisterResMes(up.Conn, registerResMes)
+			if err != nil {
+				fmt.Println("sendRegisterResMes err=", err)
+				return err
+			}
 		}
 	}
+	return
+}
 
-	//4.序列化返回的信息并发送到客户端
-	data, err := utils.BuildPkg(message.RegisterResMesType, registerResMesData)
+func sendRegisterResMes(conn net.Conn, resmes message.RegisterResMes) (err error) {
+	//序列化返回的信息并发送到客户端
+	data, err := utils.BuildPkg(message.RegisterResMesType, resmes)
 	if err != nil {
 		fmt.Println("bulidpkg registerresmes err=", err)
 		return
@@ -192,7 +224,7 @@ func (up *UserProcess) ServerProcessRegister(mes *message.Message) (err error) {
 	//此时data就是准备发送的内容
 
 	tf := utils.Transfer{
-		Conn: up.Conn,
+		Conn: conn,
 	}
 
 	err = tf.WritePkg(data)

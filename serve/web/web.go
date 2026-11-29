@@ -227,6 +227,7 @@ func register(w http.ResponseWriter, r *http.Request) {
 			UserName: name,
 			UserPwd:  pwd,
 		},
+		ClientIP: utils.IPFromAddr(r.RemoteAddr),
 	}
 	pkg, err := utils.BuildPkg(message.RegisterMesType, regMes)
 	if err != nil {
@@ -249,6 +250,11 @@ func register(w http.ResponseWriter, r *http.Request) {
 	var res message.RegisterResMes
 	if err := json.Unmarshal([]byte(resMes.Data), &res); err != nil {
 		fmt.Fprintf(w, "解析响应失败: %v", err)
+		return
+	}
+
+	if res.Code == 429 {
+		http.Error(w, "注册过于频繁，请稍后再试", http.StatusTooManyRequests)
 		return
 	}
 

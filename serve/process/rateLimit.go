@@ -21,6 +21,10 @@ var (
 	failMap = make(map[string]*failRecord)
 )
 
+func getRegisterKey(ip string) (key string) {
+	return "register:" + ip
+}
+
 func allowed(ip string) bool {
 	failMu.Lock()
 	defer failMu.Unlock()
@@ -42,7 +46,26 @@ func allowed(ip string) bool {
 	}
 }
 
-func recordFail(ip string) {
+func tryRegister(key string) bool {
+	failMu.Lock()
+	defer failMu.Unlock()
+	rec, ok := failMap[key]
+	if !ok || time.Since(rec.windowStart) >= rateWindow {
+		//没有记录过或过期后,记录一下
+		failMap[key] = &failRecord{
+			windowStart: time.Now(),
+			count:       1,
+		}
+		return true
+	}
+	if rec.count >= rateMaxFails {
+		return false
+	}
+	rec.count++
+	return true
+}
+
+func recordAttempt(ip string) {
 	failMu.Lock()
 	defer failMu.Unlock()
 
