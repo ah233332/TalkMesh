@@ -90,6 +90,31 @@ go run ./serve/main
 go run ./client/main
 ```
 
+## 配置
+
+服务端所有可调参数都走环境变量，**不设置时使用默认值**，所以本机开发不用配任何东西：
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `TALKMESH_TCP_ADDR` | `127.0.0.1:8899` | TCP 监听地址 |
+| `TALKMESH_WEB_ADDR` | `127.0.0.1:8900` | 网页监听地址 |
+| `TALKMESH_REDIS_ADDR` | `localhost:6379` | Redis 地址 |
+| `TALKMESH_REDIS_MAX_IDLE` | `16` | 连接池最大空闲连接数 |
+| `TALKMESH_REDIS_MAX_ACTIVE` | `0` | 连接池最大连接数，`0` 表示不限制 |
+| `TALKMESH_REDIS_IDLE_TIMEOUT` | `300` | 空闲连接超时（秒） |
+
+临时换端口（PowerShell）：
+
+```powershell
+$env:TALKMESH_TCP_ADDR = '127.0.0.1:9999'
+$env:TALKMESH_WEB_ADDR = '127.0.0.1:9998'
+go run ./serve/main
+```
+
+`$env:` 只对当前终端窗口生效，关掉窗口或执行 `Remove-Item Env:TALKMESH_TCP_ADDR` 就恢复默认。
+
+数值型变量写错（比如 `TALKMESH_REDIS_MAX_IDLE=abc`）不会让服务启动失败，只会打印一行提示并回落到默认值。
+
 ## 测试
 
 ```bash
