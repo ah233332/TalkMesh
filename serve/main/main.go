@@ -8,7 +8,6 @@ package main
 import (
 	"fmt"
 	"net"
-	"time"
 
 	"github.com/ah233332/TalkMesh/serve/model"
 	"github.com/ah233332/TalkMesh/serve/web"
@@ -23,20 +22,21 @@ func initUserDao() {
 // 通过 initPool 和 initUserDao 初始化 Redis 相关依赖，再使用 net.Listen 监听 0.0.0.0:8899。
 // 循环调用 Accept 接收 conn，为每个连接创建 Processor 并启动 goroutine 执行 processTCP，从而并发处理多个客户端。
 func main() {
+	config := loadConfig()
 	//初始化redis连接池
-	initPool("localhost:6379", 16, 0, 300*time.Second)
+	initPool(config.RedisAddr, config.RedisMaxIdle, config.RedisMaxActive, config.RedisIdleTimeout)
 	//初始化UserDao
 	initUserDao()
 
-	fmt.Println("服务器在8899端口监听....")
-	listen, err := net.Listen("tcp", "127.0.0.1:8899")
+	fmt.Printf("服务器在%v监听....\n", config.TCPAddr)
+	listen, err := net.Listen("tcp", config.TCPAddr)
 	if err != nil {
 		fmt.Println("net.listen err=", err)
 		return
 	}
 	defer listen.Close()
 
-	go web.Start("127.0.0.1:8900")
+	go web.Start(config.WebAddr)
 
 	for {
 		fmt.Println("等待连接中...")
