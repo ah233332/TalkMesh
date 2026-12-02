@@ -6,12 +6,57 @@ package main
 //3.初始化的工作
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"sync"
+	"time"
 
 	"github.com/ah233332/TalkMesh/serve/model"
 	"github.com/ah233332/TalkMesh/serve/web"
 )
+
+type connTracker struct {
+	connMu sync.Mutex
+	conns  map[net.Conn]struct{}
+}
+
+func newConnTracker() *connTracker {
+	return &connTracker{
+		conns: make(map[net.Conn]struct{}),
+	}
+}
+
+func (c *connTracker) add(conn net.Conn) {
+	c.connMu.Lock()
+	defer c.connMu.Unlock()
+
+	c.conns[conn] = struct{}{}
+}
+
+func (c *connTracker) remove(conn net.Conn) {
+	c.connMu.Lock()
+	defer c.connMu.Unlock()
+
+	delete(c.conns, conn)
+}
+
+func (c *connTracker) closeAll() {
+	c.connMu.Lock()
+	list := make([]net.Conn, 0, len(c.conns))
+	for conn := range c.conns {
+		list = append(list, conn)
+	}
+	c.connMu.Unlock()
+
+	for _, v := range list {
+		v.Close()
+	}
+}
 
 // 通过全局 pool 调用 NewUserDao 创建用户数据访问对象，并赋值给 model.MyUserDao。
 // 后续登录等业务可以直接复用该对象访问 Redis，无需重复创建连接池。
@@ -22,12 +67,17 @@ func initUserDao() {
 // 通过 initPool 和 initUserDao 初始化 Redis 相关依赖，再使用 net.Listen 监听 0.0.0.0:8899。
 // 循环调用 Accept 接收 conn，为每个连接创建 Processor 并启动 goroutine 执行 processTCP，从而并发处理多个客户端。
 func main() {
+	//读取配置信息
 	config := loadConfig()
 	//初始化redis连接池
 	initPool(config.RedisAddr, config.RedisMaxIdle, config.RedisMaxActive, config.RedisIdleTimeout)
 	//初始化UserDao
 	initUserDao()
+	//初始化connTracker
+	tracker := newConnTracker()
+	var wg sync.WaitGroup
 
+	//TCP监听
 	fmt.Printf("服务器在%v监听....\n", config.TCPAddr)
 	listen, err := net.Listen("tcp", config.TCPAddr)
 	if err != nil {
@@ -36,20 +86,76 @@ func main() {
 	}
 	defer listen.Close()
 
-	go web.Start(config.WebAddr)
+	//web监听与连接
+	webServer, err := web.NewServer(config.WebAddr)
+	if err != nil {
+		fmt.Println("webStart err=", err)
+		return
+	}
+	go func() {
+		err := webServer.ListenAndServe()
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			fmt.Println("网页端服务退出err=", err)
+		}
+	}()
 
+	//这部分是监听ctrl+c信号，然后关闭listen.Accept()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		fmt.Println("收到退出通知，停止接收新连接")
+		//关闭8899的TCP门
+		listen.Close()
+	}()
+
+	//TCP连接
 	for {
-		fmt.Println("等待连接中...")
 		conn, err := listen.Accept()
 		if err != nil {
-			fmt.Println("listen accept err=", err)
-			continue
+			if errors.Is(err, net.ErrClosed) {
+				break
+			} else {
+				fmt.Println("listen accept err=", err)
+				continue
+			}
 		}
 
-		pr := Processor{
-			Conn: conn,
-		}
+		tracker.add(conn)
+		wg.Add(1)
 
-		go pr.processTCP()
+		go func() {
+			defer wg.Done()
+			defer tracker.remove(conn)
+
+			pr := Processor{Conn: conn}
+			pr.processTCP()
+		}()
+	}
+
+	//这部分是5秒内shutdown轮询，计数清零 → 自己走，用来关闭webServer.ListenAndServe()
+	shutdownctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	//关闭8900的http门
+	err = webServer.Shutdown(shutdownctx)
+	if err != nil {
+		fmt.Println("网页服务关闭超时 err=", err)
+	}
+
+	web.CloseAllSessions()
+	tracker.closeAll()
+
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		fmt.Println("所有连接已收尾")
+	case <-time.After(5 * time.Second):
+		fmt.Println("等待超时，强制退出")
 	}
 }

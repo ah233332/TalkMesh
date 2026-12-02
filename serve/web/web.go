@@ -25,13 +25,13 @@ var staticFS embed.FS
 //相当于整了一个文件系统，里面包含这static目录下面所有文件内容
 //把整个 static/ 文件夹压进 exe 里，并提供一个只读的 Open/ReadFile 接口
 
-func Start(addr string) error {
+func NewServer(addr string) (*http.Server, error) {
 	//静态文件：embed 的根是项目目录，切到 static/ 后按 /static/xxx 访问
 	//sub相当于创建了一个新的文件系统视图，只能往子文件目录里面进
 	//s.Sub(fsys, dir) 的语义是“把 dir 当成新的根目录”
 	sub, err := fs.Sub(staticFS, "static")
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	//创建一个新的路由器
@@ -57,9 +57,9 @@ func Start(addr string) error {
 	mux.HandleFunc("/sendone", sendone)
 	mux.HandleFunc("/logout", logout)
 
-	//循环监听和服务
-	// 只有出错（端口被占用、监听失败）才返回
-	return http.ListenAndServe(addr, mux)
+	//只构造server,不启动
+	server := &http.Server{Addr: addr, Handler: mux}
+	return server, nil
 
 	//listenandserve第二个变量如果是nil，代表使用全局默认路由器
 	//可能会与第三方其他库撞车

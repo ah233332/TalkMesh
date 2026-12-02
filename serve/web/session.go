@@ -172,6 +172,20 @@ func delSession(sid string) {
 
 }
 
+// 关闭所有网页会话：锁里只拷一份 sid 清单，锁外逐个删除（关连接在 delSession 里做）
+func CloseAllSessions() {
+	sessMu.Lock()
+	var list = make([]string, 0, len(sessions))
+	for sid := range sessions {
+		list = append(list, sid)
+	}
+	sessMu.Unlock()
+
+	for _, v := range list {
+		delSession(v)
+	}
+}
+
 // 生成一个随机sessionID,给cookie充当用户身份验证
 func newSessionID() string {
 	b := make([]byte, 16)
