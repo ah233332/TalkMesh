@@ -76,7 +76,6 @@ func continueProcess(Conn net.Conn) {
 	}
 
 	for {
-		fmt.Println("客户端正在等待读取服务器发送的消息")
 		mes, err := tf.ReadPkg()
 		if err != nil {
 			fmt.Println("continue readPkg err=", err)
