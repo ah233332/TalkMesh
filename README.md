@@ -60,6 +60,7 @@ TalkMesh/
 │       ├── web.go          # 路由、handler、/api/messages
 │       ├── session.go      # Session、心跳、读循环、消息上限
 │       └── static/         # 登录/注册/聊天页、CSS、JS（embed 打包）
+├── loadtest/               # 压测工具：造数、清理、登录+心跳+群聊压测
 ├── ROADMAP.md
 ├── go.mod
 └── README.md
@@ -146,6 +147,30 @@ go test ./serve/model -v      # UserDao（需要本机 Redis）
 - `serve/model`：`GetUserById` 命中/未命中；`Login` 密码正确、密码错误、用户不存在；`Register` 正常注册且能登录、重复注册不覆盖原密码、50 个并发注册同一 id 只成功一个。
 
 `UserDao` 测试连的是 **Redis 15 号库**（生产数据在 0 号库），每个测试开头 `FLUSHDB`，不会碰到真实用户。本机没启动 Redis 时这组测试会自动 `SKIP`，`go test ./...` 仍然是绿的。
+
+## 压测
+
+`loadtest/` 是一个独立小程序，复用 `common` 的协议编解码，模拟 n 个客户端跑完「登录 → 心跳 → 群聊」，输出分位数与自校验。服务端要先跑起来。
+
+```bash
+go run ./loadtest -n 100 -seed                            # 造 100 个压测用户（900001 起，密码 123456）
+go run ./loadtest -n 100 -runtest -mode gp -interval 1s   # 30 秒群聊压测
+go run ./loadtest -n 100 -clean                           # 删除压测用户及其离线消息队列
+```
+
+| 参数 | 说明 |
+| --- | --- |
+| `-n` | 客户端数，**不要超过 120**（原因见「已知限制」） |
+| `-seed` / `-clean` | 造数 / 清理，做完即退出 |
+| `-runtest` | 跑 30 秒测试 |
+| `-mode` | `idle` 只发心跳，`gp` 发群聊 |
+| `-interval` | `gp` 模式每条群聊的间隔，默认 `5s` |
+
+报告包含：成功 / 失败数、登录耗时分位数（min / p50 / p95 / p99 / max）、四类消息计数、**群聊验算**（收到 ÷ 发出，理论 ≈ 在线人数）、吞吐、失败原因 Top5。
+
+两处自校验会主动报警：四类消息之和 ≠ 各客户端收到总数，说明收包协程的 `switch` 漏了类型；群聊比值明显偏离在线人数，说明消息被丢、被重复计，或压测器自己在收尾时丢了数据。
+
+> 压测结论（两个瓶颈：124 人设计墙、约 16,000 条/秒性能墙）见 [ROADMAP.md](ROADMAP.md)「压测结论」。
 
 ## 协议
 
@@ -241,6 +266,8 @@ type Message struct {
 - Cookie 已设 `HttpOnly`；本机是 HTTP，`Secure` 未开启，部署到 HTTPS 后应补上。
 - 私聊回执已带消息 ID；未收到 ACK 时会每 3 秒重发、最多 3 次。终端与网页端均已按 ID 去重，重发不会重复显示。服务端尚未校验“回执人是否真的收到过该消息”。
 - 登录/注册限流按 IP 计数：本机测试时终端和网页都来自 `127.0.0.1`，会共用同一个桶；计数在内存里，重启服务端即清空。
+- **在线人数硬上限约 124 人**：登录响应里的 `LoginResMes.Users` 携带全部在线用户，人数越多包越大；128 人时响应 8393B 已超过 `utils.Transfer.Buf` 的 8096B，`WritePkg` 拒绝，服务端关连接，客户端只看到 `t.Conn ioreadfull err=EOF`。
+- **群聊是平方级广播**（每人发给所有在线用户）：100 人在线时投递上限约 **16,000 条/秒**（单条约 60µs）。源头疑为 `utils.WritePkg` 的全局锁，加上每个接收者一次 socket 写。
 
 ## 开发计划
 
