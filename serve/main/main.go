@@ -9,10 +9,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -67,6 +69,7 @@ func initUserDao() {
 // 通过 initPool 和 initUserDao 初始化 Redis 相关依赖，再使用 net.Listen 监听 0.0.0.0:8899。
 // 循环调用 Accept 接收 conn，为每个连接创建 Processor 并启动 goroutine 执行 processTCP，从而并发处理多个客户端。
 func main() {
+
 	//读取配置信息
 	config := loadConfig()
 	//初始化redis连接池
@@ -125,6 +128,11 @@ func main() {
 		wg.Add(1)
 
 		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("连接处理 panic: %v\n%s", r, debug.Stack())
+				}
+			}()
 			defer wg.Done()
 			defer tracker.remove(conn)
 
