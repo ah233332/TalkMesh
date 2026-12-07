@@ -74,32 +74,30 @@ func (t *Transfer) ReadPkg() (mes message.Message, err error) {
 
 }
 
-// 通过 len(data) 计算 dataLen，使用大端序把长度写入 t.Buf[:4] 并先发送长度头。
-// 随后继续发送 data 本体，并检查每次写入的字节数与 err，确保接收端能够按相同边界拆分消息。
+// 把 4 字节大端长度头和 data 本体拼进同一块内存，一次 Write 发出去（一次系统调用）。
+// 接收端 ReadPkg 用 io.ReadFull 按「4 字节头 + dataLen 字节正文」精确切分，
+// 所以发送端写几次、怎么拼都不影响切分——TCP 是字节流，本身没有消息边界。
 func (t *Transfer) WritePkg(data []byte) (err error) {
 	mu.Lock()
 	defer mu.Unlock()
 
-	//1.先发送长度给对方
+	//1.算长度
 	var dataLen uint32
 	dataLen = uint32(len(data))
 
-	//再次验证一下包长
+	//校验：0 长度非法；上限与 ReadPkg 共用 t.Buf，两边必须一致，否则出现「发送端能发、接收端读不了」
 	if int(dataLen) == 0 || int(dataLen) > len(t.Buf) {
 		err = fmt.Errorf("dataLen长度错误:%d", int(dataLen))
 		return
 	}
 
-	binary.BigEndian.PutUint32(t.Buf[:4], dataLen)
-	n, err := t.Conn.Write(t.Buf[:4])
-	if err != nil || n != 4 {
-		fmt.Println("发送信息长度失败=", err)
-		return
-	}
-	//2.再发送本体数据给对方
-	n, err = t.Conn.Write(data)
-	if n != int(dataLen) || err != nil {
-		fmt.Println("发送信息本体失败=", err)
+	pkg := make([]byte, 4, 4+len(data))
+	binary.BigEndian.PutUint32(pkg[:4], dataLen)
+	pkg = append(pkg, data...)
+
+	n, err := t.Conn.Write(pkg)
+	if n != int(dataLen)+4 || err != nil {
+		fmt.Println("发送信息失败=", err)
 		return
 	}
 	return
