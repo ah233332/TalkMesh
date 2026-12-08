@@ -20,6 +20,10 @@ type UserProcess struct {
 	UserName string
 }
 
+const (
+	onlinelistNumber = 50 //在线名单切块人数
+)
+
 // 通过 json.Unmarshal 将 mes.Data 还原为 LoginMes，取出 UserId 和 UserPwd，并调用 MyUserDao.Login 查询 Redis。
 // 根据返回的 user 和 err 填充 LoginResMes.Code 与 Error，区分登录成功、密码错误、用户不存在和未知错误。
 // 最后将 LoginResMes 序列化到外层 Message.Data，并通过 Transfer.WritePkg 把处理结果返回客户端。
@@ -94,19 +98,27 @@ func (up *UserProcess) ServerProcessLogin(mes *message.Message) (err error) {
 
 			//3.把当前在线用户，全都放入loginResMes.UsersId
 			//遍历UserMgr.onlineUsers的副本
-			for _, up := range userMgr.Snapshot() {
-				loginResMesData.Users = append(loginResMesData.Users, message.User{
-					UserId:     up.UserId,
-					UserName:   up.UserName,
-					UserStatus: message.UserOnline,
-				})
-			}
-
-			//4.发送登录响应信息
-			err = sendLoginResMes(up.Conn, loginResMesData)
-			if err != nil {
-				fmt.Println("sendloginResmes err=", err)
-				return err
+			onlinelist := userMgr.Snapshot()
+			//分页发送在线表
+			allpage := (len(onlinelist) + onlinelistNumber - 1) / onlinelistNumber //向上取整
+			loginResMesData.Allpage = allpage
+			for i := 0; i < allpage; i++ {
+				loginResMesData.Page = i + 1
+				loginResMesData.Users = nil
+				list := onlinelist[onlinelistNumber*i : min(onlinelistNumber*(i+1), len(onlinelist))]
+				for _, up := range list {
+					loginResMesData.Users = append(loginResMesData.Users, message.User{
+						UserId:     up.UserId,
+						UserName:   up.UserName,
+						UserStatus: message.UserOnline,
+					})
+				}
+				//4.发送登录响应信息
+				err = sendLoginResMes(up.Conn, loginResMesData)
+				if err != nil {
+					fmt.Println("sendloginResmes err=", err)
+					return err
+				}
 			}
 
 			//5.处理离线消息

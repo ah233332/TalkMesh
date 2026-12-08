@@ -70,17 +70,39 @@ func (up *UserProcess) Login(userId int, userPwd string) (err error) {
 
 	if loginResMes.Code == 200 {
 		fmt.Println("登录成功！！！")
-		//登陆成功后，显示当前在线用户列表，遍历UserIds
-		fmt.Println("当前在线用户列表如下：")
-		for _, v := range loginResMes.Users {
-			fmt.Printf("用户:%s(%d)\t", v.UserName, v.UserId)
-			userMgr.markOnline(v.UserId, v.UserName)
+		//登陆成功后，先存入在线表中
+		markonlineContinue(loginResMes.Users, userId)
 
-			if v.UserId == userId {
-				curUser.UserName = v.UserName
+		//判断页码是否读完
+		if loginResMes.Page != loginResMes.Allpage {
+			for {
+				continueResMes, err := tf.ReadPkg()
+				if err != nil {
+					fmt.Println("读取登录后续响应失败：", err)
+					return err
+				}
+				if continueResMes.Type != message.LoginResMesType {
+					continue
+				}
+
+				var loginResContinueMes message.LoginResMes
+				err = json.Unmarshal([]byte(continueResMes.Data), &loginResContinueMes)
+				if err != nil {
+					fmt.Println("unmarshal err=", err)
+					return err
+				}
+
+				//写入在线表
+				markonlineContinue(loginResContinueMes.Users, userId)
+
+				if loginResContinueMes.Page == loginResContinueMes.Allpage {
+					break
+				}
 			}
 		}
-		fmt.Println()
+
+		//遍历输出在线用户
+		userMgr.outputOnlineUsers()
 
 		//完成客户端的CurUser的初始化
 		curUser.Conn = conn
@@ -105,6 +127,17 @@ func (up *UserProcess) Login(userId int, userPwd string) (err error) {
 	}
 
 	return
+}
+
+// 循环写入在线表，遇到myID就存入curUser
+func markonlineContinue(users []message.User, myID int) {
+	for _, v := range users {
+		userMgr.markOnline(v.UserId, v.UserName)
+
+		if v.UserId == myID {
+			curUser.UserName = v.UserName
+		}
+	}
 }
 
 // 通过 net.Dial 建立 TCP 连接，将 userId、userPwd、userName 填入 RegisterMes 并序列化到 Message.Data。
