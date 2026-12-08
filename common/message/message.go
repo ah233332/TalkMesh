@@ -32,12 +32,14 @@ type LoginMes struct {
 
 // 登录返回信息
 type LoginResMes struct {
-	Users []User `json:"users"` //增加字段，保存用户切片
 	Code  int    `json:"code"`  //返回状态码
 	Error string `json:"error"` //错误信息
 	//500表示用户未注册 200表示登录成功
 	//403密码错误 505未知错误
 	//429表示登录过于频繁
+	Users   []User `json:"users"`   //增加字段，保存用户切片
+	Page    int    `json:"page"`    //用户表当前页数
+	Allpage int    `json:"allpage"` //用户表一共的页数
 }
 
 // 注册信息
