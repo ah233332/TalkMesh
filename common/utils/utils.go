@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"sync"
 	"time"
 
 	"github.com/ah233332/TalkMesh/common/message"
@@ -17,8 +16,6 @@ type Transfer struct {
 	Buf     [8096]byte
 	Timeout time.Duration // 每次 ReadPkg 的读超时；0 表示不超时
 }
-
-var mu sync.Mutex
 
 // ReadPkg 从 t.Conn 读取一个完整的数据包。
 // 先用 io.ReadFull 读满 4 字节大端长度头并转换为 pkgLen，校验 pkgLen 不超过缓冲区大小（当前 8096 字节），
@@ -78,9 +75,6 @@ func (t *Transfer) ReadPkg() (mes message.Message, err error) {
 // 接收端 ReadPkg 用 io.ReadFull 按「4 字节头 + dataLen 字节正文」精确切分，
 // 所以发送端写几次、怎么拼都不影响切分——TCP 是字节流，本身没有消息边界。
 func (t *Transfer) WritePkg(data []byte) (err error) {
-	mu.Lock()
-	defer mu.Unlock()
-
 	//1.算长度
 	var dataLen uint32
 	dataLen = uint32(len(data))
