@@ -32,7 +32,7 @@ type Session struct {
 	Msgs []storeMsg
 	mu   sync.Mutex
 
-	Users map[int]*message.User
+	Users map[int]*message.User //用户在线表
 
 	Pending  map[string]*pendingMes //等待回执信息
 	Reported map[string]bool        //标记是否打印响应信息

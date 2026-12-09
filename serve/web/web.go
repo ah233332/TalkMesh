@@ -139,18 +139,44 @@ func login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userName := ""
-	for _, u := range res.Users {
-		if u.UserId == id {
-			userName = u.UserName
-			break
-		}
-	}
-
 	users := make(map[int]*message.User, len(res.Users))
 	for i := range res.Users {
 		u := res.Users[i]
 		users[u.UserId] = &u
+	}
+
+	if res.Page != res.Allpage {
+		for {
+			rMes, err := tf.ReadPkg()
+			if err != nil {
+				fmt.Fprintf(w, "读取响应失败: %v", err)
+				conn.Close()
+				return
+			}
+			if rMes.Type != message.LoginResMesType {
+				continue
+			}
+			var loginres message.LoginResMes
+			if err := json.Unmarshal([]byte(rMes.Data), &loginres); err != nil {
+				fmt.Fprintf(w, "解析响应失败: %v", err)
+				conn.Close()
+				return
+			}
+
+			for _, v := range loginres.Users {
+				users[v.UserId] = &v
+			}
+
+			if loginres.Page == loginres.Allpage {
+				break
+			}
+		}
+	}
+
+	userName := ""
+	u, ok := users[id]
+	if ok {
+		userName = u.UserName
 	}
 
 	ss := &Session{
