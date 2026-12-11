@@ -5,6 +5,7 @@ package process
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net"
 
 	"github.com/ah233332/TalkMesh/common/message"
@@ -32,7 +33,7 @@ func (up *UserProcess) ServerProcessLogin(mes *message.Message) (err error) {
 	var loginmes message.LoginMes
 	err = json.Unmarshal([]byte(mes.Data), &loginmes)
 	if err != nil {
-		fmt.Println("unmarshal mesData err=", err)
+		slog.Error("反序列化登录请求失败", "err", err)
 		return
 	}
 
@@ -51,7 +52,7 @@ func (up *UserProcess) ServerProcessLogin(mes *message.Message) (err error) {
 		loginResMesData.Error = "登录过于频繁"
 		err = sendLoginResMes(up.Conn, loginResMesData)
 		if err != nil {
-			fmt.Println("sendloginResmes err=", err)
+			slog.Error("发送登录响应失败", "user_id", loginmes.UserId, "ip", ip, "err", err)
 			return
 		}
 	} else {
@@ -75,15 +76,17 @@ func (up *UserProcess) ServerProcessLogin(mes *message.Message) (err error) {
 				loginResMesData.Code = 505 //未知错误
 				loginResMesData.Error = "未定义的错误"
 			}
+			slog.Warn("登录失败", "user_id", loginmes.UserId, "ip", ip, "code", loginResMesData.Code, "reason", loginResMesData.Error)
 
 			err = sendLoginResMes(up.Conn, loginResMesData)
 			if err != nil {
-				fmt.Println("sendloginResmes err=", err)
+				slog.Error("发送登录响应失败", "user_id", loginmes.UserId, "ip", ip, "err", err)
 				return err
 			}
 		} else {
 			//校验成功
 			loginResMesData.Code = 200 //登录成功
+			slog.Info("登录成功", "user_id", user.UserId, "user_name", user.UserName, "ip", ip)
 
 			//0.清空同一ip登录失败记录
 			clearFails(ip)
@@ -116,7 +119,7 @@ func (up *UserProcess) ServerProcessLogin(mes *message.Message) (err error) {
 				//4.发送登录响应信息
 				err = sendLoginResMes(up.Conn, loginResMesData)
 				if err != nil {
-					fmt.Println("sendloginResmes err=", err)
+					slog.Error("发送登录响应失败", "user_id", loginmes.UserId, "ip", ip, "page", loginResMesData.Page, "err", err)
 					return err
 				}
 			}
@@ -132,11 +135,13 @@ func (up *UserProcess) ServerProcessLogin(mes *message.Message) (err error) {
 	return
 
 }
+
+// sendLoginResMes 只负责把一份登录响应写到连接上。
+// 失败不在函数内部记日志：调用方手里有 user_id 和 ip，由它记一条即可，避免同一个错误打两遍。
 func sendLoginResMes(conn net.Conn, resmes message.LoginResMes) (err error) {
 	//声明返回信息,并赋值
 	data, err := utils.BuildPkg(message.LoginResMesType, resmes)
 	if err != nil {
-		fmt.Println("bulidpkg loginresmes err=", err)
 		return
 	}
 	//此时data就是要发送出的内容
@@ -147,7 +152,6 @@ func sendLoginResMes(conn net.Conn, resmes message.LoginResMes) (err error) {
 	//发送data返回到客户端
 	err = tf.WritePkg(data)
 	if err != nil {
-		fmt.Println("writePkg err=", err)
 		return
 	}
 
@@ -159,7 +163,7 @@ func (up *UserProcess) ServerProcessRegister(mes *message.Message) (err error) {
 	var registerMes message.RegisterMes
 	err = json.Unmarshal([]byte(mes.Data), &registerMes)
 	if err != nil {
-		fmt.Println("unmarshal mes data err", err)
+		slog.Error("反序列化注册请求失败", "err", err)
 		return
 	}
 
@@ -179,7 +183,7 @@ func (up *UserProcess) ServerProcessRegister(mes *message.Message) (err error) {
 
 		err = sendRegisterResMes(up.Conn, registerResMes)
 		if err != nil {
-			fmt.Println("sendRegisterResMes err=", err)
+			slog.Error("发送注册响应失败", "user_id", registerMes.User.UserId, "ip", ip, "code", registerResMes.Code, "err", err)
 			return err
 		}
 	} else {
@@ -190,14 +194,14 @@ func (up *UserProcess) ServerProcessRegister(mes *message.Message) (err error) {
 
 			err = sendRegisterResMes(up.Conn, registerResMes)
 			if err != nil {
-				fmt.Println("sendRegisterResMes err=", err)
+				slog.Error("发送注册响应失败", "user_id", registerMes.User.UserId, "ip", ip, "code", registerResMes.Code, "err", err)
 				return
 			}
 		} else {
 			//将密码进行哈希处理
 			hashpwd, err := bcrypt.GenerateFromPassword([]byte(registerMes.User.UserPwd), bcrypt.DefaultCost)
 			if err != nil {
-				fmt.Println("密码哈希处理错误:", err)
+				slog.Error("密码哈希失败", "user_id", registerMes.User.UserId, "err", err)
 				registerResMes.Code = 505
 				registerResMes.Error = err.Error()
 			} else {
@@ -205,8 +209,7 @@ func (up *UserProcess) ServerProcessRegister(mes *message.Message) (err error) {
 				switch err {
 				case nil:
 					registerResMes.Code = 200 //表示注册成功
-					fmt.Println("注册成功！！！")
-					fmt.Printf("您的id=%d,Name=%s\n", registerMes.User.UserId, registerMes.User.UserName)
+					slog.Info("注册成功", "user_id", registerMes.User.UserId, "user_name", registerMes.User.UserName, "ip", ip)
 				case model.ERROR_USER_EXISTS:
 					registerResMes.Code = 400 //表示注册ID被占用
 					registerResMes.Error = err.Error()
@@ -218,7 +221,7 @@ func (up *UserProcess) ServerProcessRegister(mes *message.Message) (err error) {
 
 			err = sendRegisterResMes(up.Conn, registerResMes)
 			if err != nil {
-				fmt.Println("sendRegisterResMes err=", err)
+				slog.Error("发送注册响应失败", "user_id", registerMes.User.UserId, "ip", ip, "code", registerResMes.Code, "err", err)
 				return err
 			}
 		}
@@ -226,11 +229,12 @@ func (up *UserProcess) ServerProcessRegister(mes *message.Message) (err error) {
 	return
 }
 
+// sendRegisterResMes 只负责把一份注册响应写到连接上。
+// 失败不在函数内部记日志：调用方手里有 user_id 和 ip，由它记一条即可。
 func sendRegisterResMes(conn net.Conn, resmes message.RegisterResMes) (err error) {
 	//序列化返回的信息并发送到客户端
 	data, err := utils.BuildPkg(message.RegisterResMesType, resmes)
 	if err != nil {
-		fmt.Println("bulidpkg registerresmes err=", err)
 		return
 	}
 	//此时data就是准备发送的内容
@@ -241,7 +245,6 @@ func sendRegisterResMes(conn net.Conn, resmes message.RegisterResMes) (err error
 
 	err = tf.WritePkg(data)
 	if err != nil {
-		fmt.Println("tf write err=", err)
 		return
 	}
 	return
@@ -255,7 +258,7 @@ func (up *UserProcess) RangeOffLines() {
 	key := fmt.Sprintf("offlines:%d", up.UserId)
 	datas, err := redis.Strings(redisConn.Do("lrange", key, 0, -1))
 	if err != nil {
-		fmt.Println("redis lrange key err=", err)
+		slog.Error("读取离线消息失败", "user_id", up.UserId, "err", err)
 		return
 	}
 
@@ -271,7 +274,7 @@ func (up *UserProcess) RangeOffLines() {
 	for _, data := range datas {
 		err = tf.WritePkg([]byte(data))
 		if err != nil {
-			fmt.Println("writepkg transferMes err=", err)
+			slog.Warn("补发离线消息失败", "user_id", up.UserId, "sent", count, "total", len(datas), "err", err)
 			break
 		}
 		count++
@@ -280,7 +283,7 @@ func (up *UserProcess) RangeOffLines() {
 	if count == len(datas) {
 		_, err = redisConn.Do("del", key)
 		if err != nil {
-			fmt.Println("redis del key err=", err)
+			slog.Error("删除离线消息队列失败", "user_id", up.UserId, "err", err)
 			return
 		}
 	}
@@ -307,7 +310,7 @@ func (up *UserProcess) NotifyOtherOnlineUser(userId int, statue int, userName st
 func (up *UserProcess) serverNotifyOther(userId int, statue int, userName string) {
 	data, err := up.creatNotifyMes(userId, statue, userName)
 	if err != nil {
-		fmt.Println("creatNotifyMes err=", err)
+		slog.Error("组装上下线通知失败", "user_id", userId, "to_user_id", up.UserId, "err", err)
 		return
 	}
 	//此时data就是可直接发送的信息
@@ -317,7 +320,7 @@ func (up *UserProcess) serverNotifyOther(userId int, statue int, userName string
 	}
 	err = tf.WritePkg(data)
 	if err != nil {
-		fmt.Println("write data err=", err)
+		slog.Warn("发送上下线通知失败", "user_id", userId, "to_user_id", up.UserId, "err", err)
 		return
 	}
 
@@ -334,7 +337,7 @@ func (up *UserProcess) creatNotifyMes(userId int, statue int, userName string) (
 	//将notifyUserStatusMes序列化
 	data, err = utils.BuildPkg(message.NotifyUserStatusMesType, notifyUserStatusMes)
 	if err != nil {
-		fmt.Println("bulidpkg notifyuserstatusmes err=", err)
+		slog.Error("序列化上下线通知失败", "user_id", userId, "err", err)
 		return
 	}
 	return

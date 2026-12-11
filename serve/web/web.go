@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net"
 	"net/http"
 	"sort"
@@ -464,7 +465,8 @@ func sendall(w http.ResponseWriter, r *http.Request) {
 	//获取cookie
 	cookie, err := r.Cookie("sid")
 	if err != nil {
-		fmt.Println("get cookie err=", err)
+		// 没登录就直接访问，属于正常行为，用 Debug 避免轮询刷屏
+		slog.Debug("请求没有会话 Cookie", "path", r.URL.Path)
 		sendReply(w, r, http.StatusUnauthorized, "/")
 		return
 	}
@@ -472,7 +474,7 @@ func sendall(w http.ResponseWriter, r *http.Request) {
 	//验证cookie
 	session, ok := getSession(cookie.Value)
 	if !ok {
-		fmt.Println("check cookie err")
+		slog.Debug("会话已失效", "path", r.URL.Path)
 		sendReply(w, r, http.StatusUnauthorized, "/")
 		return
 	}
@@ -496,7 +498,7 @@ func sendall(w http.ResponseWriter, r *http.Request) {
 	}
 	data, err := utils.BuildPkg(message.SmsGPMessageType, groupmes)
 	if err != nil {
-		fmt.Println("bulidpkg groupmes err=", err)
+		slog.Error("序列化网页群聊失败", "user_id", session.UserId, "err", err)
 		sendReply(w, r, http.StatusInternalServerError, "/chat")
 		return
 	}
@@ -507,7 +509,7 @@ func sendall(w http.ResponseWriter, r *http.Request) {
 	}
 	err = tf.WritePkg(data)
 	if err != nil {
-		fmt.Println("writePKG mes err=", err)
+		slog.Warn("网页群聊发送失败", "user_id", session.UserId, "msg_id", groupmes.MessageId, "err", err)
 		sendReply(w, r, http.StatusInternalServerError, "/chat")
 		return
 	}
@@ -521,7 +523,8 @@ func sendone(w http.ResponseWriter, r *http.Request) {
 	//获取cookie
 	cookie, err := r.Cookie("sid")
 	if err != nil {
-		fmt.Println("get cookie err=", err)
+		// 没登录就直接访问，属于正常行为，用 Debug 避免轮询刷屏
+		slog.Debug("请求没有会话 Cookie", "path", r.URL.Path)
 		sendReply(w, r, http.StatusUnauthorized, "/")
 		return
 	}
@@ -529,7 +532,7 @@ func sendone(w http.ResponseWriter, r *http.Request) {
 	//验证cookie
 	session, ok := getSession(cookie.Value)
 	if !ok {
-		fmt.Println("check cookie err")
+		slog.Debug("会话已失效", "path", r.URL.Path)
 		sendReply(w, r, http.StatusUnauthorized, "/")
 		return
 	}
@@ -538,7 +541,8 @@ func sendone(w http.ResponseWriter, r *http.Request) {
 	r.ParseForm()
 	toUserId, err := strconv.Atoi(r.FormValue("toUserId"))
 	if err != nil {
-		fmt.Println("atio toUserID err=", err)
+		// 用户在输入框里填了非数字，属于正常的手误
+		slog.Debug("私聊收件人 ID 不是数字", "user_id", session.UserId, "input", r.FormValue("toUserId"))
 		sendReply(w, r, http.StatusBadRequest, "/chat")
 		return
 	}
@@ -562,7 +566,7 @@ func sendone(w http.ResponseWriter, r *http.Request) {
 
 	data, err := utils.BuildPkg(message.SmsToUserMesType, toOneMes)
 	if err != nil {
-		fmt.Println("bulidpkg toonemes err=", err)
+		slog.Error("序列化网页私聊失败", "user_id", session.UserId, "to_user_id", toUserId, "err", err)
 		sendReply(w, r, http.StatusInternalServerError, "/chat")
 		return
 	}
@@ -574,7 +578,7 @@ func sendone(w http.ResponseWriter, r *http.Request) {
 	session.addPending(toOneMes.MessageId, data)
 	err = tf.WritePkg(data)
 	if err != nil {
-		fmt.Println("writePKG mes err=", err)
+		slog.Warn("网页私聊发送失败", "user_id", session.UserId, "to_user_id", toUserId, "msg_id", toOneMes.MessageId, "err", err)
 		session.removePending(toOneMes.MessageId)
 		sendReply(w, r, http.StatusInternalServerError, "/chat")
 		return
@@ -588,7 +592,7 @@ func logout(w http.ResponseWriter, r *http.Request) {
 	//获取cookie
 	cookie, err := r.Cookie("sid")
 	if err != nil {
-		fmt.Println("get cookie err=", err)
+		slog.Debug("退出请求没有会话 Cookie", "path", r.URL.Path)
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
@@ -596,7 +600,7 @@ func logout(w http.ResponseWriter, r *http.Request) {
 	//验证cookie
 	_, ok := getSession(cookie.Value)
 	if !ok {
-		fmt.Println("check cookie err")
+		slog.Debug("退出时会话已失效", "path", r.URL.Path)
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}

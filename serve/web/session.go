@@ -3,14 +3,14 @@ package web
 import (
 	//安全随机数
 	"crypto/rand"
-	"fmt"
-	"time"
 
 	//hex 十六进制与字节之间的转换
 	"encoding/hex"
 	"encoding/json"
+	"log/slog"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/ah233332/TalkMesh/common/message"
 	"github.com/ah233332/TalkMesh/common/utils"
@@ -212,7 +212,7 @@ func (ss *Session) sendping() {
 	for range ticker.C {
 		data, err := buildpingMes()
 		if err != nil {
-			fmt.Println("组装pingmes失败，err=", err)
+			slog.Error("组装心跳请求失败", "user_id", ss.UserId, "err", err)
 			return
 		}
 
@@ -222,7 +222,8 @@ func (ss *Session) sendping() {
 
 		err = tf.WritePkg(data)
 		if err != nil {
-			fmt.Println("writePkg data err=", err)
+			// 网页会话连的那条 TCP 断了，属于常态
+			slog.Debug("网页心跳写失败", "user_id", ss.UserId, "err", err)
 			return
 		}
 	}
@@ -236,7 +237,7 @@ func buildpingMes() (data []byte, err error) {
 
 	data, err = utils.BuildPkg(message.PingMesType, pingmes)
 	if err != nil {
-		fmt.Println("bulidpkg pingmes err=", err)
+		slog.Error("序列化心跳请求失败", "err", err)
 		return nil, err
 	}
 
@@ -263,16 +264,16 @@ func (ss *Session) retryAckMes() {
 				case maxout:
 					ss.removePending(v)
 					ss.delReported(v)
-					fmt.Printf("消息 %s 重发 3 次仍未确认，已放弃\n", v)
+					slog.Warn("私聊重发 3 次仍未确认，已放弃", "user_id", ss.UserId, "msg_id", v)
 				case timenotout:
 				default:
-					fmt.Println("retryAckMes未知错误")
+					slog.Warn("重发检查出现未知状态", "user_id", ss.UserId, "msg_id", v)
 				}
 			} else if ok && state == timeout {
 				//进行重发信息
 				err := tf.WritePkg(data)
 				if err != nil {
-					fmt.Println("writePkg retryMes err=", err)
+					slog.Debug("网页重发私聊失败", "user_id", ss.UserId, "msg_id", v, "err", err)
 					ss.removePending(v)
 					ss.delReported(v)
 					return
@@ -295,7 +296,8 @@ func (ss *Session) readloop() {
 
 		mes, err := tf.ReadPkg()
 		if err != nil {
-			fmt.Println("readPkg err=", err)
+			// 浏览器关页面、连接超时都会走到这里，属于常态
+			slog.Debug("网页会话读取失败", "user_id", ss.UserId, "err", err)
 			return
 		}
 
@@ -310,7 +312,7 @@ func (ss *Session) readloop() {
 
 			err := json.Unmarshal([]byte(mes.Data), &toUsermes)
 			if err != nil {
-				fmt.Println("unmarshal toUsermes err=", err)
+				slog.Warn("解析转发的私聊失败", "user_id", ss.UserId, "err", err)
 				continue
 			}
 
@@ -325,7 +327,7 @@ func (ss *Session) readloop() {
 				//发送ACK回执信息
 				err = sendAckMes(toUsermes, ss.UserId, ss.UserName, ss.Conn)
 				if err != nil {
-					fmt.Println("sendAckmes err=", err)
+					slog.Warn("发送私聊回执失败", "user_id", ss.UserId, "msg_id", mesId, "err", err)
 				}
 
 			} else {
@@ -353,7 +355,7 @@ func (ss *Session) readloop() {
 				//发送ACK回执信息
 				err = sendAckMes(toUsermes, ss.UserId, ss.UserName, ss.Conn)
 				if err != nil {
-					fmt.Println("sendAckmes err=", err)
+					slog.Warn("发送私聊回执失败", "user_id", ss.UserId, "msg_id", mesId, "err", err)
 				}
 			}
 		}
@@ -443,7 +445,7 @@ func sendAckMes(ToUserTrsMes message.SmsToUserTransferMes, formId int, formName 
 
 	data, err := utils.BuildPkg(message.SmsAckMesType, ackmes)
 	if err != nil {
-		fmt.Println("bulidpkg ackmes err=", err)
+		slog.Error("序列化回执失败", "user_id", formId, "to_user_id", ToUserTrsMes.UserId, "msg_id", ToUserTrsMes.MessageId, "err", err)
 		return nil
 	}
 
@@ -452,7 +454,7 @@ func sendAckMes(ToUserTrsMes message.SmsToUserTransferMes, formId int, formName 
 	}
 	err = tf.WritePkg(data)
 	if err != nil {
-		fmt.Println("writePkg data err=", err)
+		slog.Debug("发送回执写失败", "user_id", formId, "to_user_id", ToUserTrsMes.UserId, "msg_id", ToUserTrsMes.MessageId, "err", err)
 		return
 	}
 	return

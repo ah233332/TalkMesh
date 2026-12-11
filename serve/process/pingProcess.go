@@ -2,7 +2,7 @@ package process
 
 import (
 	"encoding/json"
-	"fmt"
+	"log/slog"
 	"net"
 
 	"github.com/ah233332/TalkMesh/common/message"
@@ -19,7 +19,7 @@ func (pp *PingProcess) ServePing(mes *message.Message) error {
 
 	err := json.Unmarshal([]byte(mes.Data), &pingMes)
 	if err != nil {
-		fmt.Println("unmarshal mes data err=", err)
+		slog.Warn("反序列化心跳请求失败", "err", err)
 		return err
 	}
 	var pongMes message.PongMes
@@ -27,7 +27,7 @@ func (pp *PingProcess) ServePing(mes *message.Message) error {
 
 	data, err := utils.BuildPkg(message.PongMesType, pongMes)
 	if err != nil {
-		fmt.Println("bulidpkg pongmes err=", err)
+		slog.Error("序列化心跳响应失败", "err", err)
 		return err
 	}
 	//此时data就是可直接发送的pongMes
@@ -37,7 +37,8 @@ func (pp *PingProcess) ServePing(mes *message.Message) error {
 	}
 	err = tf.WritePkg(data)
 	if err != nil {
-		fmt.Println("writePkg data err=", err)
+		// 心跳写失败通常意味着连接已经坏了，属于断线常态，交给上层断开处理
+		slog.Debug("发送心跳响应失败", "addr", pp.Conn.RemoteAddr().String(), "err", err)
 		return err
 	}
 

@@ -2,7 +2,7 @@ package model
 
 import (
 	"encoding/json"
-	"fmt"
+	"log/slog"
 
 	"github.com/ah233332/TalkMesh/common/message"
 	"golang.org/x/crypto/bcrypt"
@@ -46,7 +46,7 @@ func (ud *UserDao) GetUserById(conn redis.Conn, id int) (user *message.User, err
 	//把res反序列化成User实例
 	err = json.Unmarshal([]byte(res), user)
 	if err != nil {
-		fmt.Println("json unmardhal err=", err)
+		slog.Error("反序列化用户数据失败", "user_id", id, "err", err)
 		return
 	}
 	return user, nil
@@ -61,7 +61,10 @@ func (ud *UserDao) Login(userId int, userPwd string) (user *message.User, err er
 
 	user, err = ud.GetUserById(conn, userId)
 	if err != nil {
-		fmt.Println("getUserById err=", err)
+		// 用户不存在是正常的输错 ID，不是故障；只有 Redis 真出错才需要记
+		if err != ERROR_USER_NOTEXISTS {
+			slog.Error("查询用户失败", "user_id", userId, "err", err)
+		}
 		return
 	}
 
@@ -92,13 +95,13 @@ func (ud *UserDao) Register(user *message.User, pwdhash []byte) (err error) {
 		user.UserPwd = string(pwdhash)
 		data, err := json.Marshal(user)
 		if err != nil {
-			fmt.Println("marshal newuser err=", err)
+			slog.Error("序列化新用户失败", "user_id", user.UserId, "err", err)
 			return err
 		}
 
 		ok, err := redis.Int(conn.Do("hsetnx", "users", user.UserId, string(data)))
 		if err != nil {
-			fmt.Println("conn do hsetnx err=", err)
+			slog.Error("写入用户失败", "user_id", user.UserId, "err", err)
 			return err
 		}
 		if ok == 0 {

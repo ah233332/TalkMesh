@@ -1,7 +1,7 @@
 package main
 
 import (
-	"fmt"
+	"log/slog"
 	"os"
 	"strconv"
 	"time"
@@ -15,6 +15,7 @@ type Config struct {
 	RedisMaxIdle     int           //连接池最大空闲数
 	RedisMaxActive   int           //连接池最大连接数
 	RedisIdleTimeout time.Duration //空闲连接超时
+
 }
 
 func loadConfig() Config {
@@ -45,7 +46,7 @@ func getEnvInt(key string, def int) int {
 	}
 	n, err := strconv.Atoi(v)
 	if err != nil {
-		fmt.Printf("环境变量 %s=%q 不是整数，使用默认值 %d\n", key, v, def)
+		slog.Warn("环境变量不是整数，使用默认值", "key", key, "value", v, "default", def)
 		return def
 	}
 	return n
@@ -58,7 +59,7 @@ func getEnvSeconds(key string, def time.Duration) time.Duration {
 	}
 	n, err := strconv.Atoi(v)
 	if n <= 0 || err != nil {
-		fmt.Printf("环境变量 %s=%q 出错，使用默认值 %v\n", key, v, def)
+		slog.Warn("环境变量不是正整数，使用默认值", "key", key, "value", v, "default", def)
 		return def
 	}
 	return time.Duration(n) * time.Second

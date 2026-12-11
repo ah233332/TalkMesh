@@ -8,8 +8,7 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -18,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ah233332/TalkMesh/common/logger"
 	"github.com/ah233332/TalkMesh/serve/model"
 	"github.com/ah233332/TalkMesh/serve/web"
 )
@@ -69,7 +69,8 @@ func initUserDao() {
 // 通过 initPool 和 initUserDao 初始化 Redis 相关依赖，再使用 net.Listen 监听 0.0.0.0:8899。
 // 循环调用 Accept 接收 conn，为每个连接创建 Processor 并启动 goroutine 执行 processTCP，从而并发处理多个客户端。
 func main() {
-
+	//配置log日志
+	logger.Init()
 	//读取配置信息
 	config := loadConfig()
 	//初始化redis连接池
@@ -81,10 +82,10 @@ func main() {
 	var wg sync.WaitGroup
 
 	//TCP监听
-	fmt.Printf("服务器在%v监听....\n", config.TCPAddr)
+	slog.Info("服务器开始监听", "addr", config.TCPAddr)
 	listen, err := net.Listen("tcp", config.TCPAddr)
 	if err != nil {
-		fmt.Println("net.listen err=", err)
+		slog.Error("TCP 监听失败", "addr", config.TCPAddr, "err", err)
 		return
 	}
 	defer listen.Close()
@@ -92,13 +93,13 @@ func main() {
 	//web监听与连接
 	webServer, err := web.NewServer(config.WebAddr)
 	if err != nil {
-		fmt.Println("webStart err=", err)
+		slog.Error("web监听与连接启动失败", "webaddr", config.WebAddr, "err", err)
 		return
 	}
 	go func() {
 		err := webServer.ListenAndServe()
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			fmt.Println("网页端服务退出err=", err)
+			slog.Error("web端服务退出失败", "webaddr", config.WebAddr, "err", err)
 		}
 	}()
 
@@ -107,7 +108,7 @@ func main() {
 	defer stop()
 	go func() {
 		<-ctx.Done()
-		fmt.Println("收到退出通知，停止接收新连接")
+		slog.Info("ctx(监听ctrl+c)收到退出通知,停止接收新连接")
 		//关闭8899的TCP门
 		listen.Close()
 	}()
@@ -119,7 +120,7 @@ func main() {
 			if errors.Is(err, net.ErrClosed) {
 				break
 			} else {
-				fmt.Println("listen accept err=", err)
+				slog.Error("listen accept err", "err", err)
 				continue
 			}
 		}
@@ -130,7 +131,7 @@ func main() {
 		go func() {
 			defer func() {
 				if r := recover(); r != nil {
-					log.Printf("连接处理 panic: %v\n%s", r, debug.Stack())
+					slog.Error("连接处理panic", "panic", r, "stack", string(debug.Stack()))
 				}
 			}()
 			defer wg.Done()
@@ -148,7 +149,7 @@ func main() {
 	//关闭8900的http门
 	err = webServer.Shutdown(shutdownctx)
 	if err != nil {
-		fmt.Println("网页服务关闭超时 err=", err)
+		slog.Error("web端服务关闭超时", "err", err)
 	}
 
 	web.CloseAllSessions()
@@ -162,8 +163,8 @@ func main() {
 
 	select {
 	case <-done:
-		fmt.Println("所有连接已收尾")
+		slog.Info("所有连接已优雅退出")
 	case <-time.After(5 * time.Second):
-		fmt.Println("等待超时，强制退出")
+		slog.Warn("等待超时，强制退出")
 	}
 }

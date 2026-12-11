@@ -3,6 +3,7 @@ package process
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net"
 
 	"github.com/ah233332/TalkMesh/common/message"
@@ -22,7 +23,7 @@ func (sp *SmsProcess) ServeGroupMes(mes *message.Message) (err error) {
 	var smsMes message.SmsGPMessage
 	err = json.Unmarshal([]byte(mes.Data), &smsMes)
 	if err != nil {
-		fmt.Println("unmarshal mes data err=", err)
+		slog.Warn("反序列化群聊消息失败", "user_id", sp.UserId, "err", err)
 		return
 	}
 
@@ -36,7 +37,7 @@ func (sp *SmsProcess) ServeGroupMes(mes *message.Message) (err error) {
 
 	data, err := utils.BuildPkg(message.SmsTransferMesType, smsMes)
 	if err != nil {
-		fmt.Println("bulidpkg smstransfermes err=", err)
+		slog.Error("序列化群聊消息失败", "user_id", sp.UserId, "err", err)
 		return
 	}
 
@@ -44,7 +45,7 @@ func (sp *SmsProcess) ServeGroupMes(mes *message.Message) (err error) {
 
 		errSend := sp.sendMes(up.Conn, data)
 		if errSend != nil {
-			fmt.Printf("发送给用户:%d 发送失败\n", up.UserId)
+			slog.Warn("群聊投递失败", "from_user_id", sp.UserId, "to_user_id", up.UserId, "err", errSend)
 			continue
 		}
 	}
@@ -52,7 +53,7 @@ func (sp *SmsProcess) ServeGroupMes(mes *message.Message) (err error) {
 	return
 }
 
-// 主要功能用来给在线用户发送信息
+// 主要功能用来给在线用户发送信息。
 func (sp *SmsProcess) sendMes(conn net.Conn, data []byte) (err error) {
 
 	tf := utils.Transfer{
@@ -60,7 +61,6 @@ func (sp *SmsProcess) sendMes(conn net.Conn, data []byte) (err error) {
 	}
 	err = tf.WritePkg(data)
 	if err != nil {
-		fmt.Println("sendGroupMes writePkg data err=", err)
 		return
 	}
 	return
@@ -71,7 +71,7 @@ func (sp *SmsProcess) ServeToUserMes(mes *message.Message) (err error) {
 	var toUserMes message.SmsToUserMes
 	err = json.Unmarshal([]byte(mes.Data), &toUserMes)
 	if err != nil {
-		fmt.Println("unmarshal mes data err=", err)
+		slog.Warn("反序列化私聊消息失败", "user_id", sp.UserId, "err", err)
 		return
 	}
 
@@ -80,7 +80,7 @@ func (sp *SmsProcess) ServeToUserMes(mes *message.Message) (err error) {
 		err = model.ERROR_USER_NOTLOGIN
 		err = sp.toUserResMes(err, toUserMes.MessageId)
 		if err != nil {
-			fmt.Println("toUserResMes err=", err)
+			sp.logResFail(&toUserMes, err)
 			return
 		}
 		return
@@ -89,7 +89,7 @@ func (sp *SmsProcess) ServeToUserMes(mes *message.Message) (err error) {
 		err = model.ERROR_USER_MISMATCH
 		err = sp.toUserResMes(err, toUserMes.MessageId)
 		if err != nil {
-			fmt.Println("toUserResMes err=", err)
+			sp.logResFail(&toUserMes, err)
 			return
 		}
 		return
@@ -98,7 +98,7 @@ func (sp *SmsProcess) ServeToUserMes(mes *message.Message) (err error) {
 		err = model.ERROR_SEND_USER
 		err = sp.toUserResMes(err, toUserMes.MessageId)
 		if err != nil {
-			fmt.Println("toUserResMes err=", err)
+			sp.logResFail(&toUserMes, err)
 			return
 		}
 		return
@@ -114,7 +114,7 @@ func (sp *SmsProcess) ServeToUserMes(mes *message.Message) (err error) {
 			err = model.ERROR_SERVE_REDIS
 			err = sp.toUserResMes(err, toUserMes.MessageId)
 			if err != nil {
-				fmt.Println("toUserResMes err=", err)
+				sp.logResFail(&toUserMes, err)
 				return
 			}
 			return
@@ -122,7 +122,7 @@ func (sp *SmsProcess) ServeToUserMes(mes *message.Message) (err error) {
 			err = redisErr
 			err = sp.toUserResMes(err, toUserMes.MessageId)
 			if err != nil {
-				fmt.Println("toUserResMes err=", err)
+				sp.logResFail(&toUserMes, err)
 				return
 			}
 			return
@@ -138,9 +138,10 @@ func (sp *SmsProcess) ServeToUserMes(mes *message.Message) (err error) {
 		err = sp.transferOffMes(&toUserMes)
 		if err != nil {
 			//发送离线消息失败
+			slog.Error("离线消息保存失败", "user_id", sp.UserId, "to_user_id", toUserMes.ToUserId, "msg_id", toUserMes.MessageId, "err", err)
 			err = sp.toUserResMes(err, toUserMes.MessageId)
 			if err != nil {
-				fmt.Println("toUserResMes err=", err)
+				sp.logResFail(&toUserMes, err)
 				return
 			}
 			return
@@ -148,7 +149,7 @@ func (sp *SmsProcess) ServeToUserMes(mes *message.Message) (err error) {
 			//成功发送离线消息
 			err = sp.toUserResMes(model.SUS_SEND_OFFLINE, toUserMes.MessageId)
 			if err != nil {
-				fmt.Println("toUserResMes err=", err)
+				sp.logResFail(&toUserMes, err)
 				return
 			}
 			return
@@ -160,9 +161,10 @@ func (sp *SmsProcess) ServeToUserMes(mes *message.Message) (err error) {
 		err = sp.transferToUserMes(&toUserMes, up)
 		if err != nil {
 			//转发信息失败
+			slog.Warn("私聊转发失败", "user_id", sp.UserId, "to_user_id", toUserMes.ToUserId, "msg_id", toUserMes.MessageId, "err", err)
 			err = sp.toUserResMes(err, toUserMes.MessageId)
 			if err != nil {
-				fmt.Println("toUserResMes err=", err)
+				sp.logResFail(&toUserMes, err)
 				return
 			}
 			return
@@ -170,7 +172,7 @@ func (sp *SmsProcess) ServeToUserMes(mes *message.Message) (err error) {
 			//成功转发信息
 			err = sp.toUserResMes(err, toUserMes.MessageId)
 			if err != nil {
-				fmt.Println("toUserResMes err=", err)
+				sp.logResFail(&toUserMes, err)
 				return
 			}
 			return
@@ -179,12 +181,12 @@ func (sp *SmsProcess) ServeToUserMes(mes *message.Message) (err error) {
 
 }
 
-// 服务端转发私信的函数方法
+// 服务端转发私信的函数方法。
+// 失败不在这里记日志：调用方在转发失败的分支里记一条，并带上 msg_id。
 func (sp *SmsProcess) transferToUserMes(toUserMes *message.SmsToUserMes, up *UserProcess) (err error) {
 
 	data, err := utils.BuildPkg(message.SmsToUserTransferMesType, toUserMes)
 	if err != nil {
-		fmt.Println("bulidpkg smstousertransfermes err=", err)
 		return err
 	}
 
@@ -193,7 +195,6 @@ func (sp *SmsProcess) transferToUserMes(toUserMes *message.SmsToUserMes, up *Use
 	}
 	err = tf.WritePkg(data)
 	if err != nil {
-		fmt.Println("sendGroupMes writePkg data err=", err)
 		return
 	}
 	return
@@ -236,7 +237,6 @@ func (sp *SmsProcess) toUserResMes(err error, messageID string) error {
 
 	data, err := utils.BuildPkg(message.SmsToUserResMesType, toUserResMes)
 	if err != nil {
-		fmt.Println("bulidpkg smstouserresmes err=", err)
 		return err
 	}
 	//此时data为可直接返回的信息
@@ -246,10 +246,15 @@ func (sp *SmsProcess) toUserResMes(err error, messageID string) error {
 	}
 	err = tf.WritePkg(data)
 	if err != nil {
-		fmt.Println("writePkg mes err=", err)
 		return err
 	}
 	return err
+}
+
+// logResFail 统一记录「发送私聊响应失败」。
+// 私聊响应在内层函数里构造并写出，出错时统一从这里记一条，避免每个调用分支各写一遍。
+func (sp *SmsProcess) logResFail(toUserMes *message.SmsToUserMes, err error) {
+	slog.Error("发送私聊响应失败", "user_id", sp.UserId, "to_user_id", toUserMes.ToUserId, "msg_id", toUserMes.MessageId, "err", err)
 }
 
 // 离线消息处理方法
@@ -264,7 +269,6 @@ func (sp *SmsProcess) transferOffMes(toUserMes *message.SmsToUserMes) (err error
 	//2.存入redis list
 	data, err := utils.BuildPkg(message.SmsToUserTransferMesType, toUserMes)
 	if err != nil {
-		fmt.Println("bulidpkg smstousertransfermes err=", err)
 		return
 	}
 
@@ -273,14 +277,12 @@ func (sp *SmsProcess) transferOffMes(toUserMes *message.SmsToUserMes) (err error
 
 	_, err = redisConn.Do("rpush", key, value)
 	if err != nil {
-		fmt.Println("redis rpush err=", err)
 		return
 	}
 
 	//加上限，最多100条离线信息
 	_, err = redisConn.Do("ltrim", key, -100, -1)
 	if err != nil {
-		fmt.Println("redis ltrim err=", err)
 		return
 	}
 
