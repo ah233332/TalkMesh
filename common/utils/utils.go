@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"time"
 
@@ -91,7 +92,9 @@ func (t *Transfer) WritePkg(data []byte) (err error) {
 
 	n, err := t.Conn.Write(pkg)
 	if n != int(dataLen)+4 || err != nil {
-		fmt.Println("发送信息失败=", err)
+		// 对端已断开时这是必然结果，属于常态，用 Debug 避免断线瞬间刷屏；
+		// 调用方会据此关闭连接，真正的生命周期事件由上层按 Info 记录。
+		slog.Debug("写入数据包失败", "addr", t.Conn.RemoteAddr().String(), "err", err)
 		return
 	}
 	return
