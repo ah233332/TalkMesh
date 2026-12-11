@@ -98,7 +98,7 @@
 - [x] 降低单条投递成本（一）：`WritePkg` 把长度头与正文合并成一次 `Write`，单条 60µs → 19µs，上限 16,000 → 约 60,000 条/秒
 - [x] 降低单条投递成本（二）：删掉 `WritePkg` 的全局锁（合并成一次 `Write` 后锁已无事可做；100ms 组 5.24 万 → 9.54 万，见文末「删锁之后」）
 - [x] 配置化：TCP / 网页端口、Redis 地址、连接池参数改走环境变量，默认值保持不变
-- [ ] 结构化日志
+- [x] 结构化日志：`common/logger` 封装 `log/slog`，`TALKMESH_LOG_LEVEL` 控级别、`TALKMESH_LOG_FORMAT` 控 text / json；`serve` 全量替换（0 处 `fmt.Print`），`client` 的界面文字不动
 - [x] 优雅退出（Ctrl+C 停监听 → 关网页 → 清连接 → 等协程收尾，两处 5 秒超时兜底）
 - [ ] 部署（Dockerfile 或 systemd）
 
