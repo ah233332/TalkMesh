@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/ah233332/TalkMesh/common/logger"
@@ -103,8 +104,9 @@ func main() {
 		}
 	}()
 
-	//这部分是监听ctrl+c信号，然后关闭listen.Accept()
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	//这部分是监听退出信号，然后关闭listen.Accept()
+	//syscall.sigterm是linux退出信号, Unix/POSIX 通用的
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() {
 		<-ctx.Done()
