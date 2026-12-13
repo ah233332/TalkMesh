@@ -1,0 +1,40 @@
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD","redis-cli","ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    volumes:
+      - redis-data:/data
+
+  talkmesh:
+    build: .
+    image: talkmesh:v1
+    restart: unless-stopped
+    ports:
+      - "8899:8899"
+      - "8900:8900"
+    environment:
+      TALKMESH_TCP_ADDR: 0.0.0.0:8899
+      TALKMESH_WEB_ADDR: 0.0.0.0:8900
+      TALKMESH_REDIS_ADDR: redis:6379
+    healthcheck:
+      test: ["CMD","wget","-qO-","http://127.0.0.1:8900/"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "100m"
+        max-file: "3"
+    depends_on:
+      redis:
+        condition: service_healthy
+
+volumes:
+  redis-data:
+

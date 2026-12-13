@@ -1,0 +1,8 @@
+# 构建上下文里不需要的东西：版本历史、另一个 main 包、压测器、文档、打包残留
+.git
+.gitignore
+client/
+loadtest/
+docs/
+*.md
+*.tgz
