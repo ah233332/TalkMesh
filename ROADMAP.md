@@ -100,7 +100,7 @@
 - [x] 配置化：TCP / 网页端口、Redis 地址、连接池参数改走环境变量，默认值保持不变
 - [x] 结构化日志：`common/logger` 封装 `log/slog`，`TALKMESH_LOG_LEVEL` 控级别、`TALKMESH_LOG_FORMAT` 控 text / json；`serve` 全量替换（0 处 `fmt.Print`），`client` 的界面文字不动
 - [x] 优雅退出（Ctrl+C 停监听 → 关网页 → 清连接 → 等协程收尾，两处 5 秒超时兜底）
-- [ ] 部署（Dockerfile 或 systemd）
+- [x] 部署：`Dockerfile` 多阶段构建（golang 编译 → alpine 运行，最终镜像约 10MB）+ `docker compose`（Redis 具名卷持久化、健康检查、`depends_on: service_healthy`、`restart: unless-stopped`、日志上限）；`docker stop` 走优雅退出（程序同时监听 `SIGINT` / `SIGTERM`）
 
 ## 压测结论（2026-12-06，优化验证 12-07 / 12-08）
 

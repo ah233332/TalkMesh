@@ -50,6 +50,89 @@ go run ./client/main
 
 浏览器打开 `http://127.0.0.1:8900` 即可注册登录。账号请通过客户端或网页注册（Redis 中存的是 bcrypt 哈希，不能手工写入明文密码）。
 
+## 部署（Docker）
+
+一条命令起整套（服务端 + Redis）。服务器上只需要 Docker 和 Docker Compose——不用装 Go，也不用装 Redis。
+
+### 前提条件
+
+- Docker 24+ 与 Compose v2（`docker compose version` 有输出即可）
+- 能拉取 `golang:1.27-alpine`、`alpine:3.22`、`redis:7-alpine`。国内网络常在 `docker pull` 卡住，先给 daemon 配镜像加速（`/etc/docker/daemon.json`）：
+
+  ```json
+  {
+    "registry-mirrors": ["https://docker.m.daocloud.io", "https://docker.1ms.run"]
+  }
+  ```
+
+  改完 `sudo systemctl restart docker`。
+- 宿主机 8899 / 8900 没被占用。被占了就改 `docker-compose.yml` 里 `ports` 的**左边**（宿主侧端口），右边是容器内端口，不动。
+- 宿主机是 arm64（比如 Mac M 系列）时，想产出与 amd64 一致的镜像，需要给服务加 `platform: linux/amd64`。
+
+### 快速开始
+
+```bash
+git clone https://github.com/ah233332/TalkMesh.git
+cd TalkMesh
+docker compose up -d --build     # 首次会构建镜像
+docker compose ps                # 两个容器都应显示 (healthy)
+```
+
+浏览器打开 `http://<服务器IP>:8900`，注册一个账号即可使用。8899 是自定义 TCP 协议端口（终端客户端用），8900 是网页端口。
+
+> 仓库是公开的，`git clone` 不需要账号。国内机器如果 `clone` 卡在 https，可改用 SSH：`git clone git@github.com:ah233332/TalkMesh.git`（需要配一把只读部署密钥）。
+
+### 运维命令
+
+```bash
+docker compose ps                 # 状态
+docker compose logs -f talkmesh   # 跟日志（Ctrl+C 只退出查看，不停容器）
+docker compose restart talkmesh   # 重启
+docker compose down               # 停并删除容器；数据在卷里，不会丢
+docker compose up -d              # 再起来
+```
+
+### 镜像怎么做的（`Dockerfile`）
+
+多阶段构建：
+
+1. **构建阶段**（`golang:1.27-alpine`）：先拷 `go.mod` / `go.sum` 下载依赖，再拷源码，`go build` 出静态二进制。
+2. **运行阶段**（`alpine:3.22`）：只把那个二进制拷进来。
+
+最终镜像约 10MB，而 `golang` 镜像本身 380MB 留在构建阶段。运行镜像里没有编译器、没有源码、没有 Go 命令——线上也不可能有人"顺手在容器里编译一下"。
+
+部署时踩出来的几个细节：
+
+- `GOPROXY=https://goproxy.cn,direct`：容器里直连 `proxy.golang.org` 会 `connection refused`。
+- alpine 的 apk 源先换成国内镜像，否则 `apk add tzdata` 拉不到索引。
+- `ENV TZ=Asia/Shanghai` 必须和 `tzdata` 一起：只设 `TZ` 不装时区数据库，Go 查不到规则会**静默回落到 UTC**，构建和运行都不报错。
+- `go.mod` / `go.sum` 单独先 `COPY` 一次，是为了让「下载依赖」这一层被缓存：之后改业务代码，依赖不用重下。
+
+### 容器怎么摆（`docker-compose.yml`）
+
+| 服务 | 说明 |
+| --- | --- |
+| `redis` | 带健康检查（`redis-cli ping`），数据挂在具名卷 `redis-data` 上 |
+| `talkmesh` | 从本目录构建，端口 8899 / 8900，`TALKMESH_REDIS_ADDR=redis:6379` |
+
+- Redis 地址写**服务名** `redis:6379`，由 compose 的内网 DNS 解析，不依赖 IP；Redis 不对宿主机暴露端口。
+- `talkmesh` 等 Redis 变成 `service_healthy` 才启动，而不是"容器一起来就起"。
+- 容器里的监听地址必须是 `0.0.0.0`（`TALKMESH_TCP_ADDR` / `TALKMESH_WEB_ADDR`）：默认的 `127.0.0.1` 在容器里指容器自己，端口映射进来的连接会被拒。
+- `restart: unless-stopped`：崩溃或机器重启后自动拉起，手动 `docker compose stop` 的不会自动复活。
+- 日志限制 `max-size: 100m` / `max-file: 3`，避免 json 日志无限增长写满磁盘。
+
+### 已验证的行为
+
+| 场景 | 结果 |
+| --- | --- |
+| 注册 / 登录 / 聊天 | 浏览器可用 |
+| `docker compose down` 后再 `up -d` | 账号数据仍在（具名卷持久化） |
+| `docker compose stop` | 日志出现「所有连接已优雅退出」 |
+| 容器内杀掉主进程 | 自动重启（`restart` 策略生效） |
+| 日志时间 | 东八区（`+08:00`） |
+
+优雅退出的前提是程序同时监听 `SIGINT` 和 `SIGTERM`：`docker stop` 默认发 `SIGTERM`，只监听 `SIGINT` 的程序会被直接杀掉，收尾逻辑一行都不会执行。
+
 ## 架构
 
 ```text
@@ -154,7 +237,7 @@ go test ./...
 - 回执机制尚未校验「回执人是否真的收到过该消息」。
 - 限流按 IP 计数，NAT 后的多个用户会共用同一个桶；计数在内存中，重启即清空。
 - 群聊为 O(N²) 广播，人数增长时投递成本平方级上升。
-- 尚未容器化部署，`Secure` Cookie 待 HTTPS 环境再开启。
+- 部署为单机 Docker Compose，未做反向代理与 HTTPS；`Secure` Cookie 待上 HTTPS 再开启。
 
 ## 许可证
 
